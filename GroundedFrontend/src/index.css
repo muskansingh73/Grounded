@@ -1,0 +1,103 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply m-0 bg-cream text-espresso font-body text-base leading-relaxed antialiased;
+  }
+
+  h1, h2, h3, h4 {
+    @apply m-0 font-display font-semibold text-espresso;
+    line-height: 1.08;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  a {
+    @apply text-inherit no-underline;
+  }
+
+  button {
+    @apply font-body cursor-pointer border-none bg-transparent;
+  }
+
+  ul {
+    @apply m-0 list-none p-0;
+  }
+
+  img, svg {
+    @apply block max-w-full;
+  }
+
+  :focus-visible {
+    outline: 2.5px solid theme('colors.oliveDark');
+    outline-offset: 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* A handful of classes reused across many components, built from
+   Tailwind utilities with @apply -- same idea as the original .btn / .wrap. */
+@layer components {
+  .wrap {
+    @apply mx-auto max-w-wrap px-5 md:px-8;
+  }
+
+  .eyebrow {
+    @apply font-body text-[0.8rem] font-semibold tracking-[0.02em] text-oliveDark;
+  }
+
+  .btn {
+    @apply inline-flex items-center gap-2.5 rounded-full px-[30px] py-[15px] text-[0.95rem] font-semibold transition-all duration-[250ms] ease-out;
+  }
+
+  .btn-primary {
+    @apply bg-olive text-cream hover:bg-oliveDark hover:-translate-y-0.5;
+    box-shadow: 0 10px 24px rgba(75, 87, 48, 0.35);
+  }
+
+  .btn-outline {
+    @apply border-[1.5px] border-solid border-espresso bg-transparent text-espresso hover:bg-espresso hover:text-cream;
+  }
+
+  .btn-cream {
+    @apply bg-cream text-espresso hover:bg-beigeDark hover:-translate-y-0.5;
+  }
+
+  .btn-small {
+    @apply px-5 py-[9px] text-[0.88rem];
+  }
+
+  .hero-link {
+    @apply inline-block border-b-[1.5px] border-olive pb-0.5 font-semibold text-espresso;
+  }
+
+/* Falling-bean background (used by FallingBeans.jsx) */
+@keyframes beanFall {
+  from { transform: translateY(-100%); }
+  to   { transform: translateY(10%); }
+}
+
+@keyframes beanTumble {
+  0%   { transform: translateX(-14px) rotate(0deg); }
+  50%  { transform: translateX(14px) rotate(180deg); }
+  100% { transform: translateX(-14px) rotate(360deg); }
+}
+}
