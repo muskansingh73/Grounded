@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useOrders } from '../context/OrderContext.jsx';
+import { api } from '../api.js';
+import { useApi } from '../hooks/useApi.js';
 import { ORDER_STAGES, money } from '../utils/checkout.js';
 import { Card, PageHeader, PaymentBadge, SelectField, StatusBadge, TextAreaField, TextField, formatDateTime } from './ui.jsx';
 
@@ -8,47 +9,59 @@ const PAYMENT_STATUSES = ['Paid', 'Pending', 'Pay on delivery', 'Refunded'];
 
 export default function AdminOrderDetail() {
   const { orderId } = useParams();
-  const { getOrder } = useOrders();
-  const order = getOrder(orderId);
+  const { data, error, loading } = useApi(`/api/admin/orders/${encodeURIComponent(orderId)}`);
 
-  if (!order) {
+  if (loading && !data) return <p className="text-roast">Loading…</p>;
+
+  if (!data) {
     return (
       <>
-        <PageHeader title="Order not found" />
+        <PageHeader title="Order not found" subtitle={error} />
         <Link to="/admin/orders" className="btn btn-primary btn-small">Back to orders</Link>
       </>
     );
   }
 
   // key resets the edit form if you open a different order
-  return <OrderView key={order.id} order={order} />;
+  return <OrderView key={data.order.id} initial={data.order} />;
 }
 
-function OrderView({ order }) {
-  const { updateOrder } = useOrders();
+function OrderView({ initial }) {
+  const [order, setOrder] = useState(initial);
   const [draft, setDraft] = useState({
-    stage: order.stage,
-    paymentStatus: order.payment.status,
-    courier: order.courier || '',
-    trackingNumber: order.trackingNumber || '',
-    note: order.note || '',
+    stage: initial.stage,
+    paymentStatus: initial.payment.status,
+    courier: initial.courier || '',
+    trackingNumber: initial.trackingNumber || '',
+    note: initial.note || '',
   });
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const set = (key) => (e) => {
     setDraft({ ...draft, [key]: e.target.value });
     setSaved(false);
   };
 
-  function handleSave() {
-    updateOrder(order.id, {
-      stage: Number(draft.stage),
-      courier: draft.courier.trim(),
-      trackingNumber: draft.trackingNumber.trim(),
-      note: draft.note.trim(),
-      payment: { ...order.payment, status: draft.paymentStatus },
-    });
-    setSaved(true);
+  async function handleSave() {
+    setSaving(true);
+    setError('');
+    try {
+      const data = await api.patch(`/api/admin/orders/${order.id}`, {
+        stage: Number(draft.stage),
+        paymentStatus: draft.paymentStatus,
+        courier: draft.courier.trim(),
+        trackingNumber: draft.trackingNumber.trim(),
+        note: draft.note.trim(),
+      });
+      setOrder(data.order);
+      setSaved(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const { customer, address, totals } = order;
@@ -132,8 +145,17 @@ function OrderView({ order }) {
               value={draft.note}
               onChange={set('note')}
             />
+
+            {error && (
+              <p role="alert" className="rounded-xl bg-red-100 px-4 py-3 text-[0.85rem] text-red-800">
+                {error}
+              </p>
+            )}
+
             <div className="flex items-center gap-3">
-              <button type="button" onClick={handleSave} className="btn btn-primary btn-small">Save changes</button>
+              <button type="button" onClick={handleSave} disabled={saving} className="btn btn-primary btn-small disabled:opacity-60">
+                {saving ? 'Saving…' : 'Save changes'}
+              </button>
               {saved && <span className="text-[0.82rem] font-semibold text-oliveDark">Saved</span>}
             </div>
           </div>

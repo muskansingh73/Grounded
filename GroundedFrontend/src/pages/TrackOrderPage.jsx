@@ -1,29 +1,76 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useOrders } from '../context/OrderContext.jsx';
+import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import OrderTracker from '../components/OrderTracker.jsx';
 import Field from '../components/Field.jsx';
 import { ORDER_STAGES, money } from '../utils/checkout.js';
+import { recallOrder, rememberOrder } from '../utils/lastOrder.js';
 
 export default function TrackOrderPage() {
   const { orderId } = useParams();
-  const { orders, getOrder, findOrder, advanceStage } = useOrders();
+  const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [form, setForm] = useState({ id: '', email: '' });
+  const [form, setForm] = useState({ id: orderId || '', email: user?.email || '' });
+  const [order, setOrder] = useState(null);
+  const [mine, setMine] = useState([]);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const order = orderId ? getOrder(orderId) : null;
+  // Asks the server. You need the order number AND the email used at checkout.
+  async function lookup(id, email) {
+    setBusy(true);
+    setError('');
+    try {
+      const data = await api.post('/api/orders/lookup', { orderId: id, email });
+      setOrder(data.order);
+      rememberOrder(data.order);
+      if (!orderId || orderId.toUpperCase() !== data.order.id) {
+        navigate(`/track/${data.order.id}`, { replace: true });
+      }
+    } catch (err) {
+      setOrder(null);
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Signed-in customers can see all their orders.
+  useEffect(() => {
+    if (!user) {
+      setMine([]);
+      return;
+    }
+    api
+      .get('/api/orders/mine')
+      .then((data) => setMine(data.orders))
+      .catch(() => {});
+  }, [user]);
+
+  // Opened a link like /track/GR-ABCD1234: look it up straight away when we
+  // already know the email (same browser, or you are signed in).
+  useEffect(() => {
+    if (!orderId) {
+      setOrder(null);
+      return;
+    }
+    setForm((f) => ({ ...f, id: orderId }));
+
+    const known = mine.find((o) => o.id === orderId.toUpperCase());
+    if (known) {
+      setOrder(known);
+      return;
+    }
+    const email = recallOrder(orderId)?.customer.email || user?.email;
+    if (email) lookup(orderId, email);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId, user, mine]);
 
   function handleLookup(e) {
     e.preventDefault();
-    const found = findOrder(form.id, form.email);
-    if (!found) {
-      setError('We could not find an order with that number and email.');
-      return;
-    }
-    setError('');
-    navigate(`/track/${found.id}`);
+    lookup(form.id.trim(), form.email.trim());
   }
 
   return (
@@ -35,14 +82,10 @@ export default function TrackOrderPage() {
         </div>
 
         {order ? (
-          <OrderTracker order={order} onAdvance={() => advanceStage(order.id)} />
+          <OrderTracker order={order} />
         ) : (
           <div className="mx-auto max-w-[760px]">
-            {orderId && (
-              <p className="mb-6 rounded-2xl bg-beige px-5 py-3 text-[0.9rem] text-roast">
-                We could not find order {orderId} in this browser. Look it up below.
-              </p>
-            )}
+            {busy && orderId && <p className="mb-6 text-roast">Looking up your order…</p>}
 
             <form
               onSubmit={handleLookup}
@@ -67,16 +110,16 @@ export default function TrackOrderPage() {
                   {error}
                 </p>
               )}
-              <button type="submit" className="btn btn-primary self-start">
-                Track order
+              <button type="submit" disabled={busy} className="btn btn-primary self-start disabled:opacity-60">
+                {busy ? 'Looking…' : 'Track order'}
               </button>
             </form>
 
-            {orders.length > 0 && (
+            {mine.length > 0 && (
               <div className="mt-10">
-                <h2 className="text-[1.2rem]">Your recent orders</h2>
+                <h2 className="text-[1.2rem]">Your orders</h2>
                 <ul className="mt-4 flex flex-col gap-3">
-                  {orders.map((o) => (
+                  {mine.map((o) => (
                     <li key={o.id}>
                       <Link
                         to={`/track/${o.id}`}
@@ -97,6 +140,14 @@ export default function TrackOrderPage() {
                 </ul>
               </div>
             )}
+          </div>
+        )}
+
+        {order && (
+          <div className="mt-8 text-center">
+            <Link to="/track" className="hero-link" onClick={() => setOrder(null)}>
+              Track a different order
+            </Link>
           </div>
         )}
       </div>

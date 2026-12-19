@@ -1,37 +1,42 @@
 import { Link } from 'react-router-dom';
-import { useOrders } from '../context/OrderContext.jsx';
+import { useApi } from '../hooks/useApi.js';
 import { ORDER_STAGES, money } from '../utils/checkout.js';
 import { Card, PageHeader, StatusBadge, formatDateTime } from './ui.jsx';
 
 export default function AdminDashboard() {
-  const { orders } = useOrders();
+  const stats = useApi('/api/admin/stats');
+  const recent = useApi('/api/admin/orders?limit=5');
 
-  const last = ORDER_STAGES.length - 1;
-  const revenue = orders
-    .filter((o) => o.payment.status === 'Paid')
-    .reduce((sum, o) => sum + o.totals.total, 0);
-  const open = orders.filter((o) => o.stage < last).length;
-  const delivered = orders.length - open;
+  const s = stats.data;
+  const orders = recent.data?.orders ?? [];
+  const show = (value) => (s ? value : '…');
 
-  const stats = [
-    { label: 'Total orders', value: orders.length },
-    { label: 'Revenue (paid)', value: money(revenue) },
-    { label: 'Open orders', value: open },
-    { label: 'Delivered', value: delivered },
+  const cards = [
+    { label: 'Total orders', value: show(s?.totalOrders) },
+    { label: 'Revenue (paid)', value: show(s && money(s.revenue)) },
+    { label: 'Open orders', value: show(s?.openOrders) },
+    { label: 'Delivered', value: show(s?.delivered) },
   ];
 
   return (
     <>
       <PageHeader title="Dashboard" subtitle="A quick look at how the shop is doing.">
-        <Link to="/admin/orders/new" className="btn btn-primary btn-small">Add order</Link>
+        <Link to="/admin/products/new" className="btn btn-primary btn-small">Add product</Link>
+        <Link to="/admin/orders/new" className="btn btn-outline btn-small">Add order</Link>
         <Link to="/admin/seo" className="btn btn-outline btn-small">Edit SEO</Link>
       </PageHeader>
 
+      {(stats.error || recent.error) && (
+        <p role="alert" className="mb-5 rounded-2xl bg-red-100 px-5 py-3 text-[0.88rem] text-red-800">
+          {stats.error || recent.error}
+        </p>
+      )}
+
       <div className="grid grid-cols-4 gap-5 [@media(max-width:1100px)]:grid-cols-2 [@media(max-width:480px)]:grid-cols-1">
-        {stats.map((s) => (
-          <div key={s.label} className="rounded-[20px] border border-line bg-paper p-6">
-            <p className="text-[0.8rem] font-semibold text-oliveDark">{s.label}</p>
-            <p className="mt-2 font-display text-[1.9rem] text-espresso">{s.value}</p>
+        {cards.map((c) => (
+          <div key={c.label} className="rounded-[20px] border border-line bg-paper p-6">
+            <p className="text-[0.8rem] font-semibold text-oliveDark">{c.label}</p>
+            <p className="mt-2 font-display text-[1.9rem] text-espresso">{c.value}</p>
           </div>
         ))}
       </div>
@@ -43,11 +48,11 @@ export default function AdminDashboard() {
         >
           {orders.length === 0 ? (
             <p className="text-[0.92rem] text-roast">
-              No orders yet. Orders placed on the shop, or added here, will show up.
+              {recent.loading ? 'Loading…' : 'No orders yet. Orders placed on the shop, or added here, will show up.'}
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-line">
-              {orders.slice(0, 5).map((o) => (
+              {orders.map((o) => (
                 <li key={o.id}>
                   <Link
                     to={`/admin/orders/${o.id}`}
@@ -73,8 +78,8 @@ export default function AdminDashboard() {
         <Card title="Orders by status">
           <ul className="flex flex-col gap-3.5">
             {ORDER_STAGES.map((stage, i) => {
-              const count = orders.filter((o) => o.stage === i).length;
-              const pct = orders.length ? (count / orders.length) * 100 : 0;
+              const count = s?.byStage[i] ?? 0;
+              const pct = s?.totalOrders ? (count / s.totalOrders) * 100 : 0;
               return (
                 <li key={stage.key}>
                   <div className="mb-1.5 flex justify-between text-[0.85rem]">
@@ -89,7 +94,7 @@ export default function AdminDashboard() {
             })}
           </ul>
           <p className="mt-5 text-[0.75rem] text-roastLight">
-            Unpaid or cash-on-delivery orders: {orders.filter((o) => o.payment.status !== 'Paid').length}
+            Unpaid or cash-on-delivery orders: {s ? s.unpaidOrders : '…'}
           </p>
         </Card>
       </div>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { api } from '../api.js';
 import { useCart } from '../context/CartContext.jsx';
-import { useOrders } from '../context/OrderContext.jsx';
 import Field from '../components/Field.jsx';
 import PaymentMethods from '../components/PaymentMethods.jsx';
 import {
@@ -9,12 +9,11 @@ import {
   calcTotals,
   isEmail,
   isPhone,
-  makeOrderId,
-  makeTrackingNumber,
   money,
   paymentLabel,
   validatePayment,
 } from '../utils/checkout.js';
+import { rememberOrder } from '../utils/lastOrder.js';
 
 const emptyDetails = {
   upiId: '',
@@ -38,9 +37,17 @@ function validateShipping(contact, address) {
   return errors;
 }
 
+// The server names fields like "customer.email"; the form uses just "email".
+function mapServerErrors(fields = {}) {
+  const out = {};
+  for (const [key, message] of Object.entries(fields)) {
+    out[key.replace(/^(customer|address)\./, '')] = message;
+  }
+  return out;
+}
+
 export default function CheckoutPage() {
   const { items, clearCart } = useCart();
-  const { addOrder } = useOrders();
   const navigate = useNavigate();
 
   const [contact, setContact] = useState({ name: '', email: '', phone: '' });
@@ -51,6 +58,7 @@ export default function CheckoutPage() {
   const [promo, setPromo] = useState('');
   const [promoMessage, setPromoMessage] = useState(null);
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const [placing, setPlacing] = useState(false);
 
   const totals = calcTotals(items, promo);
@@ -107,32 +115,10 @@ export default function CheckoutPage() {
     }
   }
 
-  async function sendConfirmationEmail(order) {
-    // Only safe fields go to the server: never card number or CVV.
-    try {
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({
-          id: order.id,
-          customer: order.customer,
-          address: order.address,
-          items: order.items.map(({ id, name, price, qty }) => ({ id, name, price, qty })),
-          promoCode: order.promoCode,
-          paymentLabel: order.payment.label,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      return res.ok && data.ok ? data.email : 'failed'; // 'sent' | 'logged' | 'failed'
-    } catch {
-      return 'failed'; // server not running or unreachable
-    }
-  }
-
   async function handleSubmit(e) {
     e.preventDefault();
     if (placing) return;
+    setSubmitError('');
 
     const found = { ...validateShipping(contact, address), ...validatePayment(method, details) };
     setErrors(found);
@@ -143,33 +129,32 @@ export default function CheckoutPage() {
 
     setPlacing(true);
     try {
-      // Demo: pretend to take the payment. Swap this for your payment gateway.
-      await new Promise((resolve) => setTimeout(resolve, 1400));
-
-      const order = {
-        id: makeOrderId(),
-        createdAt: new Date().toISOString(),
-        stage: 1, // 0 placed, 1 confirmed, 2 roasting ...
-        courier: 'Grounded Express',
-        trackingNumber: makeTrackingNumber(),
-        items: items.map(({ id, name, type, price, qty, accent }) => ({ id, name, type, price, qty, accent })),
-        totals,
-        promoCode: promo,
-        customer: { name: contact.name.trim(), email: contact.email.trim(), phone: contact.phone.trim() },
-        address: { ...address },
-        payment: {
-          method,
-          label: paymentLabel(method, details),
-          status: method === 'cod' ? 'Pay on delivery' : 'Paid',
+      // Only product ids and quantities are sent. The server looks up the real
+      // prices, so nobody can change what they pay. Card numbers are never sent.
+      const { order } = await api.post('/api/orders', {
+        items: items.map(({ id, qty }) => ({ productId: id, qty })),
+        customer: {
+          name: contact.name.trim(),
+          email: contact.email.trim(),
+          phone: contact.phone.trim(),
         },
-        emailStatus: 'pending',
-      };
+        address: {
+          line1: address.line1.trim(),
+          line2: address.line2.trim(),
+          city: address.city.trim(),
+          state: address.state.trim(),
+          postal: address.postal.trim(),
+        },
+        promoCode: promo,
+        payment: { method, label: paymentLabel(method, details).slice(0, 60) },
+      });
 
-      order.emailStatus = await sendConfirmationEmail(order);
-
-      addOrder(order);
-      navigate(`/order-confirmed/${order.id}`);
+      rememberOrder(order);
+      navigate(`/order-confirmed/${order.id}`, { state: { order } });
       clearCart();
+    } catch (err) {
+      setErrors(mapServerErrors(err.fields));
+      setSubmitError(err.message);
     } finally {
       setPlacing(false);
     }
@@ -228,6 +213,7 @@ export default function CheckoutPage() {
             totals={totals}
             method={method}
             placing={placing}
+            submitError={submitError}
             promoInput={promoInput}
             onPromoInput={setPromoInput}
             onApplyPromo={applyPromo}
@@ -248,7 +234,7 @@ function Section({ title, children }) {
   );
 }
 
-function OrderSummary({ items, totals, method, placing, promoInput, onPromoInput, onApplyPromo, promoMessage }) {
+function OrderSummary({ items, totals, method, placing, submitError, promoInput, onPromoInput, onApplyPromo, promoMessage }) {
   return (
     <aside className="sticky top-28 rounded-[22px] border border-line bg-paper p-7 [@media(max-width:900px)]:static">
       <h2 className="text-[1.2rem]">Order summary</h2>
@@ -306,8 +292,14 @@ function OrderSummary({ items, totals, method, placing, promoInput, onPromoInput
         </div>
       </dl>
 
+      {submitError && (
+        <p role="alert" className="mt-5 rounded-xl bg-red-100 px-4 py-3 text-[0.85rem] text-red-800">
+          {submitError}
+        </p>
+      )}
+
       <button type="submit" disabled={placing} className="btn btn-primary mt-6 w-full justify-center disabled:opacity-60">
-        {placing ? 'Processing payment…' : method === 'cod' ? 'Place order' : `Pay ${money(totals.total)}`}
+        {placing ? 'Placing your order…' : method === 'cod' ? 'Place order' : `Pay ${money(totals.total)}`}
       </button>
 
       <p className="mt-4 text-center text-[0.75rem] text-roastLight">

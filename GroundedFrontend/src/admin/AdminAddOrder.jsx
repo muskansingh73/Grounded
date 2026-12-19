@@ -1,18 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { api } from '../api.js';
 import { useProducts } from '../context/ProductContext.jsx';
-import { useOrders } from '../context/OrderContext.jsx';
-import { sendConfirmationEmail } from '../utils/orderApi.js';
-import {
-  ORDER_STAGES,
-  PAYMENT_METHODS,
-  calcTotals,
-  isEmail,
-  isPhone,
-  makeOrderId,
-  makeTrackingNumber,
-  money,
-} from '../utils/checkout.js';
+import { ORDER_STAGES, PAYMENT_METHODS, calcTotals, isEmail, isPhone, money } from '../utils/checkout.js';
 import { Card, PageHeader, SelectField, TextField, TextAreaField } from './ui.jsx';
 
 // The shop's methods plus two that only make sense when an admin adds the order.
@@ -26,16 +16,31 @@ const PAYMENT_STATUSES = ['Paid', 'Pending', 'Pay on delivery'];
 let rowCounter = 0;
 const newRow = (product) => ({ uid: ++rowCounter, productId: product.id, price: product.price, qty: 1 });
 
+// The server names fields like "customer.email"; the form uses just "email".
+function mapServerErrors(fields = {}) {
+  const out = {};
+  for (const [key, message] of Object.entries(fields)) {
+    out[key.replace(/^(customer|address)\./, '').replace(/^items.*/, 'items')] = message;
+  }
+  return out;
+}
+
 // An order needs at least one product to sell.
 export default function AdminAddOrder() {
-  const { allProducts } = useProducts();
+  const { allProducts, adminLoading } = useProducts();
 
   if (allProducts.length === 0) {
     return (
       <>
         <PageHeader title="Add order" />
-        <p className="mb-5 text-roast">There are no products yet, so there is nothing to put in an order.</p>
-        <Link to="/admin/products/new" className="btn btn-primary btn-small">Add a product first</Link>
+        {adminLoading ? (
+          <p className="text-roast">Loading products…</p>
+        ) : (
+          <>
+            <p className="mb-5 text-roast">There are no products yet, so there is nothing to put in an order.</p>
+            <Link to="/admin/products/new" className="btn btn-primary btn-small">Add a product first</Link>
+          </>
+        )}
       </>
     );
   }
@@ -44,12 +49,11 @@ export default function AdminAddOrder() {
 }
 
 function OrderForm({ products }) {
-  const { addOrder } = useOrders();
   const navigate = useNavigate();
 
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '' });
   const [address, setAddress] = useState({ line1: '', line2: '', city: '', state: '', postal: '' });
-  const [rows, setRows] = useState(() => [newRow(products[0])])
+  const [rows, setRows] = useState(() => [newRow(products[0])]);
   const [promo, setPromo] = useState('');
   const [method, setMethod] = useState('cash');
   const [reference, setReference] = useState('');
@@ -58,6 +62,7 @@ function OrderForm({ products }) {
   const [note, setNote] = useState('');
   const [sendEmail, setSendEmail] = useState(true);
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const lines = rows.map((r) => {
@@ -95,6 +100,7 @@ function OrderForm({ products }) {
   async function handleSubmit(e) {
     e.preventDefault();
     if (saving) return;
+    setSubmitError('');
 
     const found = validate();
     setErrors(found);
@@ -106,31 +112,34 @@ function OrderForm({ products }) {
     setSaving(true);
     try {
       const methodTitle = METHODS.find((m) => m.id === method).title;
-      const order = {
-        id: makeOrderId(),
-        createdAt: new Date().toISOString(),
-        stage: Number(stage),
-        courier: 'Grounded Express',
-        trackingNumber: makeTrackingNumber(),
-        items: lines.map(({ id, name, type, price, qty, accent }) => ({ id, name, type, price, qty, accent })),
-        totals,
-        promoCode: promo.trim().toUpperCase(),
-        customer: { name: customer.name.trim(), email: customer.email.trim(), phone: customer.phone.trim() },
-        address: { ...address },
+      const { order } = await api.post('/api/admin/orders', {
+        items: rows.map((r) => ({ productId: r.productId, qty: Number(r.qty), unitPrice: Number(r.price) })),
+        customer: {
+          name: customer.name.trim(),
+          email: customer.email.trim(),
+          phone: customer.phone.trim(),
+        },
+        address: {
+          line1: address.line1.trim(),
+          line2: address.line2.trim(),
+          city: address.city.trim(),
+          state: address.state.trim(),
+          postal: address.postal.trim(),
+        },
+        promoCode: promo.trim(),
         payment: {
           method,
-          label: reference.trim() ? `${methodTitle} · ${reference.trim()}` : methodTitle,
+          label: reference.trim() ? `${methodTitle} · ${reference.trim()}` : undefined,
           status: paymentStatus,
         },
+        stage: Number(stage),
         note: note.trim(),
-        addedByAdmin: true,
-        emailStatus: 'skipped',
-      };
-
-      if (sendEmail) order.emailStatus = await sendConfirmationEmail(order);
-
-      addOrder(order);
+        sendEmail,
+      });
       navigate(`/admin/orders/${order.id}`);
+    } catch (err) {
+      setErrors(mapServerErrors(err.fields));
+      setSubmitError(err.message);
     } finally {
       setSaving(false);
     }
@@ -211,7 +220,7 @@ function OrderForm({ products }) {
                   <option key={s} value={s}>{s}</option>
                 ))}
               </SelectField>
-              <TextField label="Payment reference (optional)" placeholder="UPI ID, transaction no." value={reference} onChange={(e) => setReference(e.target.value)} />
+              <TextField label="Payment reference (optional)" placeholder="UPI ID, transaction no." maxLength={30} value={reference} onChange={(e) => setReference(e.target.value)} />
               <SelectField label="Order status" value={stage} onChange={(e) => setStage(e.target.value)}>
                 {ORDER_STAGES.map((s, i) => (
                   <option key={s.key} value={i}>{s.title}</option>
@@ -249,6 +258,12 @@ function OrderForm({ products }) {
               <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} className="mt-1 h-4 w-4 accent-olive" />
               Email the customer an order confirmation
             </label>
+
+            {submitError && (
+              <p role="alert" className="mt-5 rounded-xl bg-red-100 px-4 py-3 text-[0.85rem] text-red-800">
+                {submitError}
+              </p>
+            )}
 
             <button type="submit" disabled={saving} className="btn btn-primary mt-6 w-full justify-center disabled:opacity-60">
               {saving ? 'Saving…' : 'Create order'}
