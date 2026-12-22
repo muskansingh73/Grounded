@@ -21,7 +21,8 @@ const schema = z.object({
   // Where the website runs. Several origins can be separated by commas.
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
   SITE_URL: z.string().default('http://localhost:5173'),
-  // How many proxies sit in front of the server (0 on your own computer, 1 on most hosts).
+  // How many proxies sit in front of the server (0 on your own computer).
+  // On Render behind the Vercel site, use 2.
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
   // "demo" marks card/UPI orders as paid without taking money. Real payments come later.
@@ -33,7 +34,11 @@ const schema = z.object({
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
 
+  // Email. Use ONE of: Brevo (works on Render), SMTP (works on your computer),
+  // or neither (emails are printed in the terminal).
   MAIL_FROM: z.string().default('Grounded Coffee <orders@grounded.example>'),
+  BREVO_API_KEY: z.string().optional(),
+  BREVO_API_URL: z.string().default('https://api.brevo.com/v3/smtp/email'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().optional(),
   SMTP_USER: z.string().optional(),
@@ -52,11 +57,13 @@ if (!parsed.success) {
 }
 
 const values = parsed.data;
+const smtpReady = Boolean(values.SMTP_HOST && values.SMTP_USER && values.SMTP_PASS);
 
 export const config = {
   ...values,
   isProd: values.NODE_ENV === 'production',
   uploadDir: path.resolve(serverRoot, values.UPLOAD_DIR),
   clientOrigins: values.CLIENT_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean),
-  smtpReady: Boolean(values.SMTP_HOST && values.SMTP_USER && values.SMTP_PASS),
+  smtpReady,
+  emailMode: values.BREVO_API_KEY ? 'brevo' : smtpReady ? 'smtp' : 'console',
 };

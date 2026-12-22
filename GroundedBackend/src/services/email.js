@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import { config } from '../config.js';
 import { escapeHtml } from '../utils/text.js';
 
-const transporter = config.smtpReady
+const smtp = config.smtpReady
   ? nodemailer.createTransport({
       host: config.SMTP_HOST,
       port: config.SMTP_PORT ?? 465,
@@ -71,26 +71,61 @@ function build(order) {
   return { subject: `Your Grounded order ${id} is confirmed`, text, html };
 }
 
+// "Grounded Coffee <orders@example.com>"  ->  { name, email }
+function parseSender(value) {
+  const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(value);
+  return match ? { name: match[1].trim(), email: match[2].trim() } : { name: '', email: value.trim() };
+}
+
+// Brevo sends over the web (port 443), so it works on hosts like Render
+// that block the usual email ports.
+async function sendWithBrevo(order, mail) {
+  const sender = parseSender(config.MAIL_FROM);
+  const res = await fetch(config.BREVO_API_URL, {
+    method: 'POST',
+    headers: {
+      'api-key': config.BREVO_API_KEY,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: { name: sender.name || 'Grounded Coffee', email: sender.email },
+      to: [{ email: order.customer.email, name: order.customer.name }],
+      subject: mail.subject,
+      htmlContent: mail.html,
+      textContent: mail.text,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`Brevo answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}
+
 // Returns 'sent', 'logged' (test mode: printed in this terminal) or 'failed'.
 // It never throws: a mail problem must not stop an order from being saved.
 export async function sendOrderConfirmation(order) {
   const mail = build(order);
 
-  if (!transporter) {
-    if (config.isProd) {
-      console.warn('Email is not set up (SMTP_* in .env), so no confirmation was sent.');
-      return 'failed';
-    }
-    console.log('\n--- Confirmation email (SMTP not set, printing instead) ---');
-    console.log(`To: ${order.customer.email}\nSubject: ${mail.subject}\n\n${mail.text}\n`);
-    return 'logged';
-  }
-
   try {
-    await transporter.sendMail({ from: config.MAIL_FROM, to: order.customer.email, ...mail });
-    return 'sent';
+    if (config.emailMode === 'brevo') {
+      await sendWithBrevo(order, mail);
+      return 'sent';
+    }
+
+    if (smtp) {
+      await smtp.sendMail({ from: config.MAIL_FROM, to: order.customer.email, ...mail });
+      return 'sent';
+    }
   } catch (err) {
     console.error('Could not send the confirmation email:', err.message);
     return 'failed';
   }
+
+  // No email service set up.
+  if (config.isProd) {
+    console.warn('Email is not set up (BREVO_API_KEY or SMTP_* in the environment), so no confirmation was sent.');
+    return 'failed';
+  }
+  console.log('\n--- Confirmation email (no email service set, printing instead) ---');
+  console.log(`To: ${order.customer.email}\nSubject: ${mail.subject}\n\n${mail.text}\n`);
+  return 'logged';
 }

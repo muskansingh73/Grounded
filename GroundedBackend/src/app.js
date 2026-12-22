@@ -13,6 +13,7 @@ import productRoutes from './routes/products.js';
 import orderRoutes from './routes/orders.js';
 import settingsRoutes from './routes/settings.js';
 import adminRoutes from './routes/admin/index.js';
+import uploadRoutes from './routes/uploads.js';
 
 export const app = express();
 
@@ -28,12 +29,11 @@ app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 
 // Product photos
-app.use('/uploads', express.static(config.uploadDir, { maxAge: '7d', index: false, dotfiles: 'ignore' }));
-
+app.use('/uploads', uploadRoutes);
 app.use('/api', apiLimiter, originCheck, loadUser);
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, database: dbConnected(), email: config.smtpReady ? 'smtp' : 'console', payments: config.PAYMENT_MODE });
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, database: dbConnected(), ip: req.ip, email: config.emailMode, payments: config.PAYMENT_MODE });
 });
 
 app.use('/api/auth', authRoutes);
