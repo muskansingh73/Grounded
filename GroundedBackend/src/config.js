@@ -19,8 +19,8 @@ const schema = z.object({
   JWT_EXPIRES_DAYS: z.coerce.number().int().min(1).max(90).default(7),
 
   // Where the website runs. Several origins can be separated by commas.
-  CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
-  SITE_URL: z.string().default('http://localhost:5173'),
+  CLIENT_ORIGIN: z.string().default('https://grounded-chi.vercel.app'),
+  SITE_URL: z.string().default('https://grounded-chi.vercel.app'),
   // How many proxies sit in front of the server (0 on your own computer).
   // On Render behind the Vercel site, use 2.
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
@@ -63,7 +63,10 @@ export const config = {
   ...values,
   isProd: values.NODE_ENV === 'production',
   uploadDir: path.resolve(serverRoot, values.UPLOAD_DIR),
-  clientOrigins: values.CLIENT_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean),
+  clientOrigins: values.CLIENT_ORIGIN
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean),
   smtpReady,
   emailMode: values.BREVO_API_KEY ? 'brevo' : smtpReady ? 'smtp' : 'console',
 };
