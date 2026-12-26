@@ -5,12 +5,16 @@ import { HttpError } from '../utils/HttpError.js';
 
 const COOKIE = 'token';
 
+
+  
 const cookieOptions = {
-  httpOnly: true, // JavaScript on the page can never read it
-  sameSite: 'lax', // not sent on requests started by other websites
-  secure: config.isProd, // https only in production
+  httpOnly: true,
+  sameSite: config.isProd ? 'none' : 'lax',
+  secure: config.isProd,
   path: '/',
 };
+
+
 
 export function signToken(user) {
   return jwt.sign({ sub: String(user._id), role: user.role }, config.JWT_SECRET, {
