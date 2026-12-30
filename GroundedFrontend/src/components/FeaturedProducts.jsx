@@ -1,9 +1,15 @@
 import { Link } from 'react-router-dom';
-import products from '../data/products.js';
+import { useProducts } from '../context/ProductContext.jsx';
 import ProductCard from './ProductCard.jsx';
 
 export default function FeaturedProducts() {
-  const featured = products.filter((p) => p.featured);
+  const { products } = useProducts();
+
+  // Products the admin marked as featured. If none are marked, show the first four.
+  const flagged = products.filter((p) => p.featured);
+  const featured = flagged.length > 0 ? flagged : products.slice(0, 4);
+
+  if (featured.length === 0) return null;
 
   return (
     <section id="featured" className="bg-cream py-[88px]">
@@ -52,7 +58,7 @@ function FeaturedHead() {
           text-right [@media(max-width:720px)]:text-left
         `}
       >
-        Four ways to drink your coffee — ground fresh for the brew
+        Our favourite ways to drink coffee — ground fresh for the brew
         method you already love.
       </p>
     </div>
